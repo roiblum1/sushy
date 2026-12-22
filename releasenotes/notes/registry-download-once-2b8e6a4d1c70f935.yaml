@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    Each message or attribute registry of a BMC is now downloaded once instead
+    of two or three times.

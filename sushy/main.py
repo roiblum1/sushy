@@ -652,12 +652,8 @@ class Sushy(base.ResourceBase):
         """
         registry = self._loaded_registries.get(registry_file.path)
         if not registry:
-            # Check for Message and Attribute registries
-            registry = (
-                registry_file.get_message_registry(
-                    self._language, self._public_connector)
-                or registry_file.get_attribute_registry(
-                    self._language, self._public_connector))
+            registry = registry_file.get_registry(
+                self._language, self._public_connector)
             if registry:
                 self._loaded_registries[registry_file.path] = registry
         return registry
