@@ -17,6 +17,8 @@ import json
 from unittest import mock
 
 from sushy.resources.base import FieldData
+from sushy.resources.registry import attribute_registry
+from sushy.resources.registry import message_registry
 from sushy.resources.registry import message_registry_file
 from sushy.tests.unit import base
 
@@ -78,6 +80,8 @@ class MessageRegistryFileTestCase(base.TestCase):
         registry = self.reg_file.get_message_registry('en', None)
         mock_msg_reg.assert_called_once_with(
             self.conn, path='/redfish/v1/Registries/Test/Test.1.0.json',
+            json_doc={
+                "@odata.type": "#MessageRegistry.v1_1_1.MessageRegistry"},
             reader=None, redfish_version=self.reg_file.redfish_version)
         self.assertEqual(mock_msg_reg_rv, registry)
 
@@ -97,6 +101,8 @@ class MessageRegistryFileTestCase(base.TestCase):
         registry = self.reg_file.get_message_registry('fr', None)
         mock_msg_reg.assert_called_once_with(
             self.conn, path='/redfish/v1/Registries/Archive.zip',
+            json_doc={
+                "@odata.type": "#MessageRegistry.v1_1_1.MessageRegistry"},
             redfish_version=self.reg_file.redfish_version,
             reader=mock_reader_rv)
         mock_reader.assert_called_once_with('Test.1.0.json')
@@ -121,6 +127,8 @@ class MessageRegistryFileTestCase(base.TestCase):
         mock_msg_reg.assert_called_once_with(
             public_connector,
             path='https://example.com/Registries/Test.1.0.json',
+            json_doc={
+                "@odata.type": "#MessageRegistry.v1_1_1.MessageRegistry"},
             redfish_version=self.reg_file.redfish_version,
             reader=mock_reader_rv)
         self.assertEqual(mock_msg_reg_rv, registry)
@@ -183,7 +191,7 @@ class MessageRegistryFileTestCase(base.TestCase):
             redfish_version='1.0.2')
 
         mock_msg_reg.assert_called_once_with(
-            mock.ANY,
+            mock.ANY, json_doc=mock_msg_reg_type.return_value.json,
             path={'extref': 'http://127.0.0.1/reg'}, reader=None,
             redfish_version='1.0.2')
 
@@ -307,8 +315,42 @@ class BiosRegistryTestCase(base.TestCase):
             self.conn,
             path='/redfish/v1/registrystore/registries/en/'
                  'biosattributeregistry.v1_0',
+            json_doc={
+                "@odata.type": "#AttributeRegistry.v1_0_0.AttributeRegistry",
+                "Id": "BiosAttributeRegistry.v1_0"},
             reader=None, redfish_version=self.reg_file.redfish_version)
         self.assertEqual(mock_msg_reg_rv, registry)
+
+
+class GetRegistryTestCase(base.TestCase):
+
+    def _test_get_registry(self, sample, registry_class):
+        with open('sushy/tests/unit/json_samples/'
+                  'message_registry_file.json') as f:
+            file_json = json.load(f)
+        with open(f'sushy/tests/unit/json_samples/{sample}') as f:
+            registry_json = json.load(f)
+        conn = mock.Mock()
+        conn.get.return_value.json.return_value = file_json
+        reg_file = message_registry_file.MessageRegistryFile(
+            conn, '/redfish/v1/Registries/Test', redfish_version='1.0.2')
+        conn.reset_mock()
+        conn.get.return_value.json.return_value = registry_json
+
+        registry = reg_file.get_registry('en', None)
+
+        self.assertIsInstance(registry, registry_class)
+        self.assertEqual(registry_json['Id'], registry.identity)
+        conn.get.assert_called_once_with(
+            path='/redfish/v1/Registries/Test/Test.1.0.json')
+
+    def test_get_registry_message(self):
+        self._test_get_registry('message_registry.json',
+                                message_registry.MessageRegistry)
+
+    def test_get_registry_attribute(self):
+        self._test_get_registry('bios_attribute_registry.json',
+                                attribute_registry.AttributeRegistry)
 
 
 class MessageRegistryFileCollectionTestCase(base.TestCase):
