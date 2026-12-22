@@ -84,9 +84,9 @@ class MessageRegistryFile(base.ResourceBase):
             from the Internet
         :returns: a MessageRegistry or None if not found
         """
-        return self._get_registry(language, public_connector,
-                                  'MessageRegistry',
-                                  message_registry.MessageRegistry)
+        return self._get_registry(
+            language, public_connector,
+            {'MessageRegistry': message_registry.MessageRegistry})
 
     def get_attribute_registry(self, language, public_connector):
         """Get an Attribute Registry from the location
@@ -96,23 +96,37 @@ class MessageRegistryFile(base.ResourceBase):
             from the Internet
         :returns: an AttributeRegistry or None if not found
         """
-        return self._get_registry(language, public_connector,
-                                  'AttributeRegistry',
-                                  attribute_registry.AttributeRegistry)
+        return self._get_registry(
+            language, public_connector,
+            {'AttributeRegistry': attribute_registry.AttributeRegistry})
 
-    def _get_registry(self, language, public_connector, requested_type,
-                      registry_class):
-        """Load registry file depending on the registry type
+    def get_registry(self, language, public_connector):
+        """Get a Message or an Attribute Registry from the location
 
-        Will try to find requested_type based on `odata.type` property,
-        location, and provided language. If desired language is not found,
-        will pick a registry that has 'default' language.
+        The registry is only downloaded once, whatever its type is.
 
         :param language: RFC 5646 language code for registry files
         :param public_connector: connector to use when downloading registry
             from the Internet
-        :param requested_type: string identifying registry
-        :param registry_class: registry class
+        :returns: a MessageRegistry, an AttributeRegistry or None if not found
+        """
+        return self._get_registry(
+            language, public_connector,
+            {'MessageRegistry': message_registry.MessageRegistry,
+             'AttributeRegistry': attribute_registry.AttributeRegistry})
+
+    def _get_registry(self, language, public_connector, registry_classes):
+        """Load registry file depending on the registry type
+
+        Will try to find one of the requested types based on `odata.type`
+        property, location, and provided language. If desired language is not
+        found, will pick a registry that has 'default' language.
+
+        :param language: RFC 5646 language code for registry files
+        :param public_connector: connector to use when downloading registry
+            from the Internet
+        :param registry_classes: dict of registry classes to use, by the
+            string identifying the registry type
         :returns: registry or None if not found
         """
 
@@ -172,9 +186,15 @@ class MessageRegistryFile(base.ResourceBase):
                         'error': exc})
                 continue
 
-            if registry_type._odata_type.endswith(requested_type):
+            for requested_type, registry_class in registry_classes.items():
+                if not registry_type._odata_type.endswith(requested_type):
+                    continue
+
                 try:
-                    return registry_class(*args, **kwargs)
+                    # The type comes from the complete registry, so there is
+                    # no need to download the registry again.
+                    return registry_class(
+                        *args, json_doc=registry_type.json, **kwargs)
 
                 except Exception as exc:
                     LOG.warning(
@@ -183,11 +203,13 @@ class MessageRegistryFile(base.ResourceBase):
                             'type': requested_type,
                             'location': kwargs['path'],
                             'error': exc})
-                    continue
+                    break
 
-            LOG.debug('Ignoring unsupported flavor of registry %(registry)s',
-                      {'registry': registry_type._odata_type})
-            return
+            else:
+                LOG.debug('Ignoring unsupported flavor of registry '
+                          '%(registry)s',
+                          {'registry': registry_type._odata_type})
+                return
 
         LOG.warning('No registry found for %(language)s or default',
                     {'language': language})

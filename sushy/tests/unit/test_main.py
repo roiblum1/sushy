@@ -504,7 +504,7 @@ class MainTestCase(base.TestCase):
         mock_msg_reg_file = mock.Mock()
         mock_msg_reg_file.identity = 'Messages'
         mock_msg_reg_file.registry = 'RegistryB.1.0'
-        mock_msg_reg_file.get_message_registry.return_value = mock_msg_reg2
+        mock_msg_reg_file.get_registry.return_value = mock_msg_reg2
         mock_col.return_value.get_members.return_value = [mock_msg_reg_file]
 
         registries = self.root.registries
@@ -528,7 +528,7 @@ class MainTestCase(base.TestCase):
         mock_msg_reg_file = mock.Mock()
         mock_msg_reg_file.identity = 'Messages'
         mock_msg_reg_file.registry = 'RegistryB.1.0'
-        mock_msg_reg_file.get_message_registry.return_value = mock_msg_reg2
+        mock_msg_reg_file.get_registry.return_value = mock_msg_reg2
         mock_col.return_value.get_members.return_value = [mock_msg_reg_file]
 
         registries = self.root.registries
@@ -577,8 +577,7 @@ class MainTestCase(base.TestCase):
         for path, registry, identity, loaded in files:
             reg_file = mock.Mock(path=path, registry=registry,
                                  identity=identity)
-            reg_file.get_message_registry.return_value = None
-            reg_file.get_attribute_registry.return_value = (
+            reg_file.get_registry.return_value = (
                 loaded and mock.Mock(identity=loaded, language='en'))
             result.append(reg_file)
         mock_col.return_value.get_members.return_value = result
@@ -587,7 +586,7 @@ class MainTestCase(base.TestCase):
     def _assert_downloads(self, expected, reg_files):
         self.assertEqual(
             expected,
-            [f.get_attribute_registry.call_count for f in reg_files])
+            [f.get_registry.call_count for f in reg_files])
 
     @mock.patch('sushy.Sushy._get_registry_collection', autospec=True)
     def test_lazy_registries_search(self, mock_col):
