@@ -105,6 +105,17 @@ class LazyRegistries(collections.abc.MutableMapping):
 
         return self._registries
 
+    def search(self, identity):
+        """Iterate over registries, starting with the likely matches.
+
+        Registries are downloaded during the iteration. Stopping at the right
+        one avoids downloading the rest.
+
+        :param identity: identity of the registry to look for
+        :returns: iterator over pairs of a key and a registry
+        """
+        return self._service_root._search_registries(identity)
+
 
 class Sushy(base.ResourceBase):
 
@@ -620,6 +631,79 @@ class Sushy(base.ResourceBase):
 
     @property
     @utils.cache_it
+    def _registry_files(self):
+        """Registry files provided by the Redfish service, by path"""
+        registry_col = self._get_registry_collection()
+        if not registry_col:
+            return {}
+        return {r.path: r for r in registry_col.get_members()}
+
+    @property
+    @utils.cache_it
+    def _loaded_registries(self):
+        """Registries by registry file path, None if it cannot be loaded"""
+        return {}
+
+    def _load_registry(self, registry_file):
+        """Load a registry from its file unless it is already loaded
+
+        :param registry_file: MessageRegistryFile to load
+        :returns: Message or Attribute registry, None if it cannot be loaded
+        """
+        loaded = self._loaded_registries
+        if registry_file.path not in loaded:
+            # Check for Message and Attribute registries
+            loaded[registry_file.path] = (
+                registry_file.get_message_registry(
+                    self._language, self._public_connector)
+                or registry_file.get_attribute_registry(
+                    self._language, self._public_connector))
+        return loaded[registry_file.path]
+
+    def _load_registries(self, registry_files):
+        """Load registries from their files
+
+        :param registry_files: iterable of MessageRegistryFile to load
+        :returns: dict of registries keyed by both the registry name and the
+            registry file identity
+        """
+        registries = {}
+        for r in registry_files:
+            registry = self._load_registry(r)
+            if registry:
+                registries[r.registry] = registry
+                registries.setdefault(r.identity, registry)
+        return registries
+
+    def _search_registries(self, identity):
+        """Iterate over registries, starting with the likely matches
+
+        The version in the names of a registry file may differ from the one
+        in the registry itself. For example, iDRAC 9 lists
+        BiosAttributeRegistry.v1_0_3 as BiosAttributeRegistry.v1_0_0. Thus,
+        the names are only used to choose which registries to load first.
+
+        :param identity: identity of the registry to look for
+        :returns: iterator over pairs of a key and a registry
+        """
+        def base_name(name):
+            return (name or '').split('.', 1)[0]
+
+        likely = [r for r in self._registry_files.values()
+                  if base_name(identity) in (base_name(r.registry),
+                                             base_name(r.identity))]
+        likely.sort(key=lambda r: identity not in (r.registry, r.identity))
+        for r in likely:
+            registry = self._load_registry(r)
+            if registry:
+                yield registry.identity, registry
+
+        # Some hardware uses the names of the file instead
+        yield from self._load_registries(likely).items()
+        yield from self.registries.items()
+
+    @property
+    @utils.cache_it
     def registries(self):
         """Gets and combines all registries together
 
@@ -639,24 +723,8 @@ class Sushy(base.ResourceBase):
                       + r.registry_version.rsplit('.', 1)[0]: r
                       for r in standard if r.language == self._language}
 
-        registry_col = self._get_registry_collection()
-
-        endpoint_registries = {}
-        if registry_col:
-            provided = registry_col.get_members()
-            for r in provided:
-
-                # Check for Message and Attribute registries
-                registry = r.get_message_registry(
-                    self._language,
-                    self._public_connector)
-                if not registry:
-                    registry = r.get_attribute_registry(
-                        self._language,
-                        self._public_connector)
-                if registry:
-                    endpoint_registries[r.registry] = registry
-                    endpoint_registries.setdefault(r.identity, registry)
+        endpoint_registries = self._load_registries(
+            self._registry_files.values())
 
         if endpoint_registries:
             LOG.debug('Found registries for %(id)s: %(reg)s',

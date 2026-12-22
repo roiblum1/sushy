@@ -469,6 +469,14 @@ class BiosTestCase(base.TestCase):
         registry = self.sys_bios.get_attribute_registry()
         self.assertIsNone(registry)
 
+    def test_get_attribute_registry_not_provided(self):
+
+        self.sys_bios._attribute_registry = None
+        self.sys_bios._registries = mock.Mock(spec=['search'])
+        registry = self.sys_bios.get_attribute_registry()
+        self.assertIsNone(registry)
+        self.sys_bios._registries.search.assert_not_called()
+
 
 class BiosZTTestCase(base.TestCase):
 
