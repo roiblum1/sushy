@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    Getting the BIOS attribute registry no longer downloads all registries of
+    the BMC. Registries are now downloaded one by one, starting with the most
+    likely match, until the right one is found. On hardware with many or large
+    registries, such as Dell servers with several network cards, downloading
+    all of them could take minutes.

@@ -617,11 +617,17 @@ class ResourceBase(metaclass=abc.ABCMeta):
         :returns: the corresponding registry object or None.
         """
         registries = self._registries
-        if not registries:
+        if not identity or registries is None:
             LOG.info('No %s is available', description)
             return None
 
-        for key, registry in registries.items():
+        if hasattr(registries, 'search'):
+            # Registries can be very large, do not download all of them.
+            candidates = registries.search(identity)
+        else:
+            candidates = registries.items()
+
+        for key, registry in candidates:
             if (registry
                     and identity in (key, registry.identity)):
                 # NOTE(iurygregory): some registries may have "en-US"

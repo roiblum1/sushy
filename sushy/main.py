@@ -105,6 +105,17 @@ class LazyRegistries(collections.abc.MutableMapping):
 
         return self._registries
 
+    def search(self, identity):
+        """Iterate over registries, starting with the most likely matches.
+
+        Registries are downloaded one by one during the iteration. Stopping
+        at the right one avoids downloading the rest.
+
+        :param identity: identity of the registry to look for
+        :returns: iterator over pairs of a key and a registry
+        """
+        return self._service_root._search_registries(identity)
+
 
 class Sushy(base.ResourceBase):
 
@@ -538,6 +549,7 @@ class Sushy(base.ResourceBase):
             redfish_version=self.redfish_version,
             registries=self.lazy_registries, root=self)
 
+    @utils.cache_it
     def _get_registry_collection(self):
         """Get MessageRegistryFileCollection object
 
@@ -620,6 +632,57 @@ class Sushy(base.ResourceBase):
 
     @property
     @utils.cache_it
+    def _loaded_registries(self):
+        """Registries that are already downloaded, by registry file path"""
+        return {}
+
+    def _load_registry(self, registry_file):
+        """Load a registry from its file unless it is already loaded
+
+        :param registry_file: MessageRegistryFile to load
+        :returns: Message or Attribute registry, None if it cannot be loaded
+        """
+        loaded = self._loaded_registries
+        if registry_file.path not in loaded:
+            # Check for Message and Attribute registries
+            loaded[registry_file.path] = (
+                registry_file.get_message_registry(
+                    self._language, self._public_connector)
+                or registry_file.get_attribute_registry(
+                    self._language, self._public_connector))
+        return loaded[registry_file.path]
+
+    def _search_registries(self, identity):
+        """Load registries one by one, starting with the most likely matches
+
+        The version in the name of a registry file may differ from the one in
+        the registry itself. For example, iDRAC 9 lists
+        BiosAttributeRegistry.v1_0_3 as BiosAttributeRegistry.v1_0_0. Thus,
+        files with the same name but another version are tried second.
+
+        :param identity: identity of the registry to look for
+        :returns: iterator over pairs of a key and a registry
+        """
+        name = identity.split('.', 1)[0]
+
+        def distance(registry_file):
+            keys = (registry_file.registry, registry_file.identity)
+            if identity in keys:
+                return 0
+            return 1 if name in (key.split('.', 1)[0] for key in keys) else 2
+
+        registry_col = self._get_registry_collection()
+        if registry_col:
+            for r in sorted(registry_col.get_members(), key=distance):
+                registry = self._load_registry(r)
+                if registry:
+                    yield r.registry, registry
+                    yield r.identity, registry
+
+        yield from self.registries.items()
+
+    @property
+    @utils.cache_it
     def registries(self):
         """Gets and combines all registries together
 
@@ -645,15 +708,7 @@ class Sushy(base.ResourceBase):
         if registry_col:
             provided = registry_col.get_members()
             for r in provided:
-
-                # Check for Message and Attribute registries
-                registry = r.get_message_registry(
-                    self._language,
-                    self._public_connector)
-                if not registry:
-                    registry = r.get_attribute_registry(
-                        self._language,
-                        self._public_connector)
+                registry = self._load_registry(r)
                 if registry:
                     endpoint_registries[r.registry] = registry
                     endpoint_registries.setdefault(r.identity, registry)

@@ -571,6 +571,91 @@ class MainTestCase(base.TestCase):
         registries[1]
         self.assertEqual(1, mock_registries.__getitem__.call_count)
 
+    def _mock_registry_files(self, mock_col, *files):
+        """Mock registry files given as (path, registry, identity, loaded)."""
+        result = []
+        for path, registry, identity, loaded in files:
+            reg_file = mock.Mock(path=path, registry=registry,
+                                 identity=identity)
+            reg_file.get_message_registry.return_value = None
+            reg_file.get_attribute_registry.return_value = (
+                loaded and mock.Mock(identity=loaded, language='en'))
+            result.append(reg_file)
+        mock_col.return_value.get_members.return_value = result
+        return result
+
+    def _assert_downloads(self, expected, reg_files):
+        self.assertEqual(
+            expected,
+            [f.get_attribute_registry.call_count for f in reg_files])
+
+    @mock.patch('sushy.Sushy._get_registry_collection', autospec=True)
+    def test_lazy_registries_search(self, mock_col):
+        # The names are from a Dell server: neither of the names of the BIOS
+        # registry file is equal to the identity of the registry itself.
+        reg_files = self._mock_registry_files(
+            mock_col,
+            ('/1', 'iDRAC.1.6.1', 'Messages', 'iDRAC.1.6.1'),
+            ('/2', 'ManagerAttributeRegistry.1.0', 'ManagerAttributeRegistry',
+             'ManagerAttributeRegistry.v1_0_0'),
+            ('/3', 'BiosAttributeRegistry1.0', 'BiosAttributeRegistry.v1_0_0',
+             'BiosAttributeRegistry.v1_0_3'))
+
+        resource = system.bios.Bios(
+            self.conn, '/redfish/v1/Systems/1/Bios',
+            registries=self.root.lazy_registries, root=self.root)
+        resource._attribute_registry = 'BiosAttributeRegistry.v1_0_3'
+        for _ in range(2):
+            registry = resource.get_attribute_registry()
+            self.assertEqual('BiosAttributeRegistry.v1_0_3',
+                             registry.identity)
+
+        self._assert_downloads([0, 0, 1], reg_files)
+
+    @mock.patch('sushy.Sushy._get_registry_collection', autospec=True)
+    def test_lazy_registries_search_order(self, mock_col):
+        reg_files = self._mock_registry_files(
+            mock_col,
+            ('/1', 'Other.1.0', 'Other', 'Other.v1_0_0'),
+            ('/2', 'Bios.v1_0_0', 'Bios.v1_0_0', 'Bios.v1_0_0'),
+            ('/3', 'Bios.v1_0_3', 'Bios.v1_0_3', 'Bios.v1_0_3'))
+
+        found = self.root.lazy_registries.search('Bios.v1_0_3')
+        self._assert_downloads([0, 0, 0], reg_files)
+
+        self.assertEqual('Bios.v1_0_3', next(found)[0])
+        self._assert_downloads([0, 0, 1], reg_files)
+        next(found)
+        self.assertEqual('Bios.v1_0_0', next(found)[0])
+        self._assert_downloads([0, 1, 1], reg_files)
+        next(found)
+        self.assertEqual('Other.1.0', next(found)[0])
+        self._assert_downloads([1, 1, 1], reg_files)
+
+    @mock.patch('sushy.Sushy._get_registry_collection', autospec=True)
+    def test_lazy_registries_search_not_found(self, mock_col):
+        reg_files = self._mock_registry_files(
+            mock_col,
+            ('/1', 'Other.1.0', 'Other', 'Other.v1_0_0'),
+            ('/2', 'Broken.1.0', 'Broken', None))
+
+        found = dict(self.root.lazy_registries.search('Bios.v1_0_3'))
+
+        self.assertIn('Other', found)
+        self.assertNotIn('Broken', found)
+        # The packaged standard registries are searched as well
+        self.assertIn('Base.1.3', found)
+        self.assertEqual(self.root.registries, found)
+        self._assert_downloads([1, 1], reg_files)
+
+    @mock.patch('sushy.Sushy._get_registry_collection', autospec=True)
+    def test_lazy_registries_search_no_collection(self, mock_col):
+        mock_col.return_value = None
+
+        found = dict(self.root.lazy_registries.search('Base.1.3'))
+
+        self.assertEqual(self.root.registries, found)
+
     def test_get_sessions_path(self):
         self.root._conn._sessions_uri = None
         expected = '/redfish/v1/SessionService/Sessions'
